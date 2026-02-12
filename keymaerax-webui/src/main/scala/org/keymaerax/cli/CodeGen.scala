@@ -6,7 +6,7 @@
 package org.keymaerax.cli
 
 import org.keymaerax.btactics._
-import org.keymaerax.codegen.{CGenerator, CMonitorGenerator, CodeGenerator}
+import org.keymaerax.codegen.{CGenerator, CMonitorGenerator, CodeGenerator, PythonGenerator, PythonMonitorGenerator}
 import org.keymaerax.core.{BaseVariable, Equiv, Formula, Imply, StaticSemantics, True}
 import org.keymaerax.infrastruct.Augmentors._
 import org.keymaerax.infrastruct.FormulaTools
@@ -36,12 +36,13 @@ object CodeGen {
       quantitative: Boolean,
       interval: Boolean,
       vars: Option[Set[BaseVariable]],
+      python: Boolean,
       args: Seq[String],
   ): Unit = {
     val inputFile = if (in.contains("#")) File(in.substring(0, in.lastIndexOf("#"))) else File(in)
 
     val inputFormulas = ArchiveParser.parseFromFile(in)
-    var outputFile = inputFile.changeExtension("c")
+    var outputFile = inputFile.changeExtension(if (python) "py" else "c")
     if (out.isDefined) outputFile = File(out.get)
 
     val head = EvidencePrinter.stampHead(args)
@@ -52,8 +53,8 @@ object CodeGen {
           val ext = outputFile.extension
           outputFile.addExtension(e.name.replaceAll("\\s", "_")).addExtension(ext).toString()
         }
-      if (quantitative) codegenQuantitative(e, outputFileName, head, vars)
-      else codegen(e, interval, outputFileName, head, vars)
+      if (quantitative) codegenQuantitative(e, outputFileName, head, vars, python)
+      else codegen(e, interval, outputFileName, head, vars, python)
       outputFileName
     })
     println("Generated\n  " + written.mkString("\n  "))
@@ -65,6 +66,7 @@ object CodeGen {
       outputFileName: String,
       head: String,
       vars: Option[Set[BaseVariable]],
+      python: Boolean,
   ): Unit = {
     if (interval) {
       // @todo check that when assuming the output formula as an additional untrusted lemma, the Provable isProved.
@@ -104,13 +106,20 @@ object CodeGen {
 
     val codegenStart = System.currentTimeMillis()
     // @todo input variables (nondeterministically assigned in original program)
-    val output = (
-      new CGenerator(new CMonitorGenerator(Symbol("resist"), entry.defs), True, entry.defs)
-    )(inputFormula, theVars, Set(), outputFileName)
+    val output =
+      if (python) (
+        new PythonGenerator(new PythonMonitorGenerator(Symbol("min"), entry.defs), True, entry.defs)
+      )(inputFormula, theVars, Set(), outputFileName)
+      else (
+        new CGenerator(new CMonitorGenerator(Symbol("resist"), entry.defs), True, entry.defs)
+      )(inputFormula, theVars, Set(), outputFileName)
     Console.println("[codegen time " + (System.currentTimeMillis() - codegenStart) + "ms]")
     val pw = new PrintWriter(outputFileName)
     pw.write(head)
-    pw.write("/* @evidence: print of CGenerator of input */\n\n")
+    val evidenceComment =
+      if (python) "# @evidence: print of PythonGenerator of input\n\n"
+      else "/* @evidence: print of CGenerator of input */\n\n"
+    pw.write(evidenceComment)
     pw.write(output._1 + "\n" + output._2)
     pw.close()
   }
@@ -120,6 +129,7 @@ object CodeGen {
       outputFileName: String,
       head: String,
       vars: Option[Set[BaseVariable]],
+      python: Boolean,
   ): Unit = {
     val monitorFml = entry.model.asInstanceOf[Formula]
 
@@ -148,13 +158,19 @@ object CodeGen {
     )
     val Imply(True, monitorProg) = monitorProgProof.subgoals.head.toFormula
     val inputs = CodeGenerator.getInputs(monitorProg)
-    val monitorCode = (
-      new CGenerator(new CMonitorGenerator(Symbol("resist"), entry.defs), True, entry.defs)
-    )(monitorProg, monitorStateVars, inputs, "Monitor")
-
+    val monitorCode =
+      if (python) (
+        new PythonGenerator(new PythonMonitorGenerator(Symbol("min"), entry.defs), True, entry.defs)
+      )(monitorProg, monitorStateVars, inputs, "Monitor")
+      else (
+        new CGenerator(new CMonitorGenerator(Symbol("resist"), entry.defs), True, entry.defs)
+      )(monitorProg, monitorStateVars, inputs, "Monitor")
     val pw = new PrintWriter(outputFileName)
     pw.write(head)
-    pw.write("/* @evidence: print of CGenerator of input */\n\n")
+    val evidenceComment =
+      if (python) "# @evidence: print of PythonGenerator of input\n\n"
+      else "/* @evidence: print of CGenerator of input */\n\n"
+    pw.write(evidenceComment)
     pw.write(monitorCode._1 + "\n" + monitorCode._2)
     pw.close()
   }

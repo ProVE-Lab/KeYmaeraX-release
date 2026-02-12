@@ -59,6 +59,7 @@ object Command {
       quantitative: Boolean = false,
       interval: Boolean = true,
       vars: Option[Seq[String]] = None,
+      python: Boolean = false,
   ) extends Command
   case class ConvertTactics(conversion: TacticConversion.Value = null, in: String = null, out: String = null)
       extends Command
@@ -403,7 +404,7 @@ object Options {
       note(""),
       cmd("codegen")
         .action((_, o) => o.copy(command = Some(Command.Codegen())))
-        .text(wrapWide("Generate executable C code from a model file."))
+        .text(wrapWide("Generate executable code from a model file. (C or Python)"))
         .children(
           arg[String]("<in>")
             .action((x, o) => o.updateCommand[Command.Codegen](_.copy(in = x)))
@@ -411,7 +412,7 @@ object Options {
           arg[String]("<out>")
             .optional()
             .action((x, o) => o.updateCommand[Command.Codegen](_.copy(out = Some(x))))
-            .text(wrap("Output file (default: input file name with .c suffix).")),
+            .text(wrap("Output file (default: input file name with .c/.py suffix).")),
           opt[Unit]("quantitative")
             .action((_, o) => o.updateCommand[Command.Codegen](_.copy(quantitative = true)))
             .text(wrap("Generate a quantitative instead of a boolean monitor.")),
@@ -427,6 +428,9 @@ object Options {
             .action((x, o) => o.updateCommand[Command.Codegen](_.copy(vars = Some(x))))
             .valueName("<vars>")
             .text(wrap("Use ordered comma-separated list of variables, treating others as constant functions.")),
+          opt[Unit]("python")
+            .action((_, o) => o.updateCommand[Command.Codegen](_.copy(python = true)))
+            .text(wrap("Generate Python code")),
         ),
       note(""),
       cmd("convert-tactics")

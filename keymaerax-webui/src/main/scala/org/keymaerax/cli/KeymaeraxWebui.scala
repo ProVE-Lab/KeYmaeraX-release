@@ -61,6 +61,7 @@ object KeymaeraxWebui {
         quantitative = cmd.quantitative,
         interval = cmd.interval,
         vars = vars,
+        python = cmd.python,
         args = options.args,
       )
     case cmd: Command.Modelplex =>
