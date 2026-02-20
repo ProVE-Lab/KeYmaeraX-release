@@ -14,3 +14,10 @@ target/
 
 # Files required for building that should not be committed
 /local.properties
+
+# VSCode and Metals
+.metals
+.vscode
+.bloop
+project
+.docs
