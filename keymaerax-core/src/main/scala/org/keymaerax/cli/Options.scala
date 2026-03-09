@@ -71,6 +71,9 @@ object Command {
       sandbox: Boolean = false,
       monitor: Option[ModelPlexKind.Value] = None,
       fallback: Option[String] = None,
+      codegen: Boolean = false,
+      python: Boolean = false,
+      quantitative: Boolean = false,
   ) extends Command
   case class Repl(model: String = null, tactic: Option[String] = None, scaladefs: Option[String] = None) extends Command
   case object Ui extends Command
@@ -196,6 +199,7 @@ object Options {
            |See --$CopyrightFlagName, --$LicenseFlagName, and --$ThirdPartyLicensesFlagName for more details.
            |""".stripMargin
       ),
+      note(wrap("Usage: place the subcommand name before global options (e.g., 'modelplex <args> --mathkernel ...').")),
       opt[Unit]('h', "help").action((_, o) => o.copy(help = true)).text(wrap("Show this usage information.")),
       opt[Unit](CopyrightFlagName).hidden().action((_, o) => o.copy(copyright = true)),
       opt[Unit](LicenseFlagName).hidden().action((_, o) => o.copy(license = true)),
@@ -477,6 +481,15 @@ object Options {
                  |""".stripMargin
             )),
           opt[String]("fallback").action((x, o) => o.updateCommand[Command.Modelplex](_.copy(fallback = Some(x)))),
+          opt[Unit]("codegen")
+            .action((_, o) => o.updateCommand[Command.Modelplex](_.copy(codegen = true)))
+            .text(wrap("Generate executable code from the synthesized monitor.")),
+          opt[Unit]("python")
+            .action((_, o) => o.updateCommand[Command.Modelplex](_.copy(python = true)))
+            .text(wrap("Generate Python code (requires --codegen).")),
+          opt[Unit]("quantitative")
+            .action((_, o) => o.updateCommand[Command.Modelplex](_.copy(quantitative = true)))
+            .text(wrap("Generate quantitative (distance-based) monitor (requires --codegen --python).")),
         ),
       note(""),
       cmd("repl")

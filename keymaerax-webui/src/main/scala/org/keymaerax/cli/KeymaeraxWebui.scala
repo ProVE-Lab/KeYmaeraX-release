@@ -31,6 +31,9 @@ import java.io.PrintWriter
 import scala.collection.immutable.{List, Nil}
 import scala.reflect.io.File
 import scala.sys.ShutdownHookThread
+import org.keymaerax.codegen.{CodeGenerator, PythonGenerator, PythonMonitorGenerator}
+import org.keymaerax.infrastruct.Augmentors._
+import org.keymaerax.infrastruct.FormulaTools
 
 /** Command-line interface for the KeYmaera X webui jar. */
 object KeymaeraxWebui {
@@ -64,20 +67,38 @@ object KeymaeraxWebui {
         args = options.args,
       )
     case cmd: Command.Modelplex =>
+      if (cmd.python && !cmd.codegen) {
+        System.err.println("--python requires --codegen on the modelplex command")
+        KeymaeraxCore.exit(-1)
+      }
+      if (cmd.codegen && !cmd.python) {
+        System.err.println("--codegen currently only supports Python output (use --codegen --python)")
+        KeymaeraxCore.exit(-1)
+      }
+      if (cmd.quantitative && !(cmd.codegen && cmd.python)) {
+        System.err.println("--quantitative requires --codegen --python on the modelplex command")
+        KeymaeraxCore.exit(-1)
+      }
+      val tool = if (cmd.quantitative) ToolName.Mathematica else ToolName.Z3
       KeymaeraxCore.initializeProver(
-        KeymaeraxCore.combineToolConfigs(options.toToolConfig, KeymaeraxCore.toolConfigFromFile(ToolName.Z3))
+        KeymaeraxCore.combineToolConfigs(options.toToolConfig, KeymaeraxCore.toolConfigFromFile(tool))
       )
-      modelplex(
-        in = cmd.in,
-        out = cmd.out,
-        ptOut = cmd.ptOut,
-        vars = cmd.vars,
-        verify = cmd.verify,
-        sandbox = cmd.sandbox,
-        monitor = cmd.monitor,
-        fallback = cmd.fallback,
-        args = options.args,
-      )
+      try {
+        modelplex(
+          in = cmd.in,
+          out = cmd.out,
+          ptOut = cmd.ptOut,
+          vars = cmd.vars,
+          verify = cmd.verify,
+          sandbox = cmd.sandbox,
+          monitor = cmd.monitor,
+          fallback = cmd.fallback,
+          codegen = cmd.codegen,
+          python = cmd.python,
+          quantitative = cmd.quantitative,
+          args = options.args,
+        )
+      } finally { KeymaeraxCore.shutdownProver() }
     case cmd: Command.Repl =>
       KeymaeraxCore.initializeProver(
         KeymaeraxCore.combineToolConfigs(options.toToolConfig, KeymaeraxCore.toolConfigFromFile(ToolName.Z3))
@@ -130,6 +151,9 @@ object KeymaeraxWebui {
       sandbox: Boolean,
       monitor: Option[ModelPlexKind.Value],
       fallback: Option[String],
+      codegen: Boolean,
+      python: Boolean,
+      quantitative: Boolean,
       args: Seq[String],
   ): Unit = {
     // @TODO remove option, hol config no longer necessary
@@ -157,7 +181,7 @@ object KeymaeraxWebui {
 
     val inputFileName = in.split('#')(0).dropRight(4)
 
-    val outputFileName = out.getOrElse(inputFileName + ".kym")
+    val outputFileName = out.getOrElse(if (python) inputFileName + ".py" else inputFileName + ".kym")
 
     if (sandbox) {
       val fallbackProgram = fallback match {
@@ -254,11 +278,19 @@ object KeymaeraxWebui {
       val parsedVars = makeVariables(vars.get).toList
       val kind = monitor.getOrElse(ModelPlexKind.Model)
       val result = ModelPlex(parsedVars, kind, verifyOption)(inputModel)
-      printModelplexResult(inputModel, result, outputFileName, ptOut, vars = vars, args = args)
+      if (codegen)
+        codegenFromMonitor(inputEntry, inputModel, result, parsedVars.toSet, outputFileName, quantitative, args)
+      else printModelplexResult(inputModel, result, outputFileName, ptOut, vars = vars, args = args)
     } else {
       val kind = monitor.getOrElse(ModelPlexKind.Model)
       val result = ModelPlex(inputModel, kind, verifyOption)
-      printModelplexResult(inputModel, result, outputFileName, ptOut, vars = vars, args = args)
+      val allVars = StaticSemantics
+        .boundVars(inputModel)
+        .symbols
+        .filter(_.isInstanceOf[BaseVariable])
+        .map(_.asInstanceOf[BaseVariable])
+      if (codegen) codegenFromMonitor(inputEntry, inputModel, result, allVars, outputFileName, quantitative, args)
+      else printModelplexResult(inputModel, result, outputFileName, ptOut, vars = vars, args = args)
     }
   }
 
@@ -297,6 +329,55 @@ object KeymaeraxWebui {
 
       case None => ()
     }
+  }
+
+  /** Generate Python code from an in-memory monitor formula, mirroring the Web UI flow. */
+  private def codegenFromMonitor(
+      inputEntry: ParsedArchiveEntry,
+      inputModel: Formula,
+      monitorFml: Formula,
+      vars: Set[BaseVariable],
+      outputFileName: String,
+      quantitative: Boolean,
+      args: Seq[String],
+  ): Unit = {
+    if (!monitorFml.isFOL) {
+      System.err.println("Synthesized monitor is not a first-order formula; codegen requires an arithmetic formula")
+      KeymaeraxCore.exit(-1)
+    }
+
+    val Imply(init, Box(prg, _)) = inputModel
+    val inputs = CodeGenerator.getInputs(prg)
+    val codeInput =
+      if (quantitative) {
+        val reassociatedMonitorFml = FormulaTools.reassociate(monitorFml)
+        val reassociation = TactixLibrary.proveBy(Equiv(monitorFml, reassociatedMonitorFml), TactixLibrary.prop)
+        assert(
+          reassociation.isProved,
+          "Reassociated formula incorrectly: failed to prove\n" + reassociation.conclusion.prettyString,
+        )
+        val monitorProgProof = TactixLibrary
+          .proveBy(reassociatedMonitorFml, ModelPlex.chaseToTests(combineTests = false)(1) * 2)
+        assert(
+          monitorProgProof.subgoals.size == 1,
+          "Converted to tests incorrectly: expected a single goal but got\n" + monitorProgProof.prettyString,
+        )
+        val Imply(True, monitorProg) = monitorProgProof.subgoals.head.toFormula
+        monitorProg
+      } else { monitorFml }
+
+    val code = (
+      new PythonGenerator(new PythonMonitorGenerator(Symbol("min"), inputEntry.defs), init, inputEntry.defs)
+    )(codeInput, vars, inputs, outputFileName)
+
+    val head = EvidencePrinter.stampHeadPython(args)
+    val evidenceComment = "# @evidence: print of PythonGenerator of ModelPlex monitor\n\n"
+    val pw = new PrintWriter(outputFileName)
+    pw.write(head)
+    pw.write(evidenceComment)
+    pw.write(code._1 + "\n" + code._2)
+    pw.close()
+    println("Generated\n  " + outputFileName)
   }
 
   def repl(model: String, tactic: Option[String], scaladefs: Option[String]): Unit = {
