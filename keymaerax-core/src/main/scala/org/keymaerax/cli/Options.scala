@@ -73,6 +73,7 @@ object Command {
       fallback: Option[String] = None,
       codegen: Boolean = false,
       python: Boolean = false,
+      quantitative: Boolean = false,
   ) extends Command
   case class Repl(model: String = null, tactic: Option[String] = None, scaladefs: Option[String] = None) extends Command
   case object Ui extends Command
@@ -486,6 +487,9 @@ object Options {
           opt[Unit]("python")
             .action((_, o) => o.updateCommand[Command.Modelplex](_.copy(python = true)))
             .text(wrap("Generate Python code (requires --codegen).")),
+          opt[Unit]("quantitative")
+            .action((_, o) => o.updateCommand[Command.Modelplex](_.copy(quantitative = true)))
+            .text(wrap("Generate quantitative (distance-based) monitor (requires --codegen --python).")),
         ),
       note(""),
       cmd("repl")
